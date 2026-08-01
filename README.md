@@ -12,7 +12,7 @@ providers — no need to bounce between billing tabs or DIY OpenRouter probes.
 
 | Provider | Auth | What's surfaced |
 |---|---|---|
-| **OpenRouter** | `OPENROUTER_API_KEY` | Real `$ remaining / $ limit`, progress bar, free-tier badge |
+| **OpenRouter** | `OPENROUTER_API_KEY` | Account `$ remaining` via `GET /api/v1/credits` (`total_credits − total_usage`, matches console). Not `/auth/key` `limit_remaining` (that is a key limit *window*). |
 | **Anthropic** | `ANTHROPIC_API_KEY` _or_ `CLAUDE_CODE_OAUTH_TOKEN` | Rate-limit headers (5h / 7d window utilization for Claude Pro/Max; tokens-remaining for org keys) |
 | **OpenAI** | `OPENAI_API_KEY` | Per-minute tokens-remaining. Hidden when unset. Codex/ChatGPT OAuth only if `CREDITS_INCLUDE_CODEX=1` |
 | **FAL** | `FAL_KEY` (or `FAL_API_KEY`) | `$` balance via platform billing API |

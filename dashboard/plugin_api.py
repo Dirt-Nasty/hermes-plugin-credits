@@ -42,30 +42,80 @@ CLAUDE_PLAN_PRICE_USD = {
 
 
 async def _openrouter(client: httpx.AsyncClient) -> dict[str, Any]:
+    """OpenRouter account balance via /credits; key endpoint is secondary.
+
+    Important: ``/api/v1/auth/key`` → ``limit_remaining`` is the key's
+    *limit window* remaining (often daily / reset-bound), **not** prepaid
+    account balance. The OpenRouter console "credits remaining" figure is
+    ``total_credits - total_usage`` from ``GET /api/v1/credits``.
+    """
     key = _env_key("OPENROUTER_API_KEY")
     if not key:
         return {"provider": "openrouter", "configured": False}
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     try:
+        # Primary: account credits (matches openrouter.ai/credits UI).
+        cr = await client.get("https://openrouter.ai/api/v1/credits", headers=headers)
+        if cr.is_success:
+            cdata = (cr.json() or {}).get("data") or {}
+            total_credits = cdata.get("total_credits")
+            total_usage = cdata.get("total_usage")
+            remaining = None
+            if total_credits is not None and total_usage is not None:
+                remaining = float(total_credits) - float(total_usage)
+            # Optional key metadata (label / free-tier / limit window).
+            label = None
+            is_free = False
+            limit_usd = float(total_credits) if total_credits is not None else None
+            try:
+                kr = await client.get(
+                    "https://openrouter.ai/api/v1/auth/key", headers=headers
+                )
+                if kr.is_success:
+                    kdata = (kr.json() or {}).get("data") or {}
+                    label = kdata.get("label")
+                    is_free = bool(kdata.get("is_free_tier", False))
+            except Exception:
+                pass
+            return {
+                "provider": "openrouter",
+                "configured": True,
+                "ok": True,
+                "usage_usd": float(total_usage) if total_usage is not None else None,
+                "limit_usd": limit_usd,
+                "remaining_usd": remaining,
+                "is_free_tier": is_free,
+                "label": label,
+                "source": "credits",
+            }
+
+        # Fallback: legacy key endpoint (may disagree with console balance).
         r = await client.get(
             "https://openrouter.ai/api/v1/auth/key",
-            headers={"Authorization": f"Bearer {key}"},
+            headers=headers,
         )
         r.raise_for_status()
         data = r.json().get("data", {})
-        # OpenRouter returns: usage (USD spent), limit (USD cap or null=unlimited),
-        # limit_remaining (USD or null), is_free_tier, rate_limit
         usage = float(data.get("usage") or 0)
-        limit = data.get("limit")  # null means unlimited
-        limit_remaining = data.get("limit_remaining")
+        limit = data.get("limit")
+        # Prefer limit - usage over limit_remaining (window remaining ≠ balance).
+        remaining = None
+        if limit is not None:
+            remaining = float(limit) - usage
         return {
             "provider": "openrouter",
             "configured": True,
             "ok": True,
             "usage_usd": usage,
             "limit_usd": float(limit) if limit is not None else None,
-            "remaining_usd": float(limit_remaining) if limit_remaining is not None else None,
+            "remaining_usd": remaining,
             "is_free_tier": bool(data.get("is_free_tier", False)),
             "label": data.get("label"),
+            "source": "auth_key_fallback",
+            "hint": (
+                f"/credits returned HTTP {cr.status_code}; "
+                "showing limit−usage from /auth/key (may differ from console)."
+            ),
         }
     except Exception as e:
         return {"provider": "openrouter", "configured": True, "ok": False, "error": str(e)[:200]}
